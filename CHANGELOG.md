@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.6 — 2026-11-29
 
 - `add` no longer deletes a part that the agent root already links into the shed (#2). With link placement, a skill written directly in the shed and linked from `~/.claude/skills/` was reported as added, while the copy step removed the shed folder first and then had nothing left to copy, leaving a dangling link and no backup. `add` now records such a part without copying (`= skills/bar  (already in the shed: the local link points there)`), and `copyTree` itself refuses to remove a destination that the source resolves to or overlaps: the same place is a no-op, one inside the other is an error. A destination that is itself a link is still replaced as before, which is what `restore --no-link` relies on. `save` was not affected, since it compares hashes first and a link to the same folder always matches.
 - A part's source must now be `file:`, and a `github:`/`git:` source on a part is refused when `lshed.yaml` is read, with a hint to put that code under `packages:`. Before, the manifest accepted it and `restore`, `status` and `diff` failed later, because parts have never had a remote resolver.

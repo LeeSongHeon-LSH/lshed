@@ -119,6 +119,18 @@ describe("lshed add", () => {
     await expect(add(ctx, ["nope"])).rejects.toThrow(/was not found locally/);
   });
 
+  it("링크로 이미 창고를 가리키는 부품은 복사하지 않고 등록만 한다 (#2)", async () => {
+    // 링크 배치에서 흔한 흐름: 새 스킬을 창고에 직접 쓰고 에이전트 폴더에서 링크한 뒤 add
+    await w(path.join(shed, "skills/gamma/SKILL.md"), "gamma");
+    await fs.symlink(path.join(shed, "skills/gamma"), path.join(root, "skills/gamma"), "junction");
+    expect(await add(ctx, ["gamma"])).toEqual(["skills/gamma"]);
+    expect(await r(path.join(shed, "skills/gamma/SKILL.md"))).toBe("gamma");
+    expect(await r(path.join(root, "skills/gamma/SKILL.md"))).toBe("gamma");
+    expect(await r(path.join(shed, "lshed.yaml"))).toMatch(/default:\n[\s\S]*skills:\n[\s\S]*- gamma/);
+    expect((await readState(ctx.adapter))?.managed).toContain("skills/gamma");
+    expect(logs.join("\n")).toContain("= skills/gamma  (already in the shed");
+  });
+
   it("창고에는 있지만 프로필이 안 쓰는 것은 힌트로만", async () => {
     const y = (await r(path.join(shed, "lshed.yaml"))).replace("    skills:\n      - alpha\n", "");
     await fs.writeFile(path.join(shed, "lshed.yaml"), y);

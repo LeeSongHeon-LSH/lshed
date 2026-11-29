@@ -151,6 +151,8 @@ describe("plumbing", () => {
     expect(askersOf("cursor")).toEqual(["agent"]);
     expect(askersOf("agents")).toEqual(["codex", "gemini", "copilot", "agent"]);
     expect(askCommand("codex", "p")).toEqual({ cmd: "codex", args: ["exec", "--skip-git-repo-check", "--ephemeral", "p"] });
+    // only the Skill tool and no MCP servers: a shell or file tool can find SKILL.md outside the agent's root (#1)
+    expect(askCommand("claude", "p")).toEqual({ cmd: "claude", args: ["-p", "p", "--tools", "Skill", "--strict-mcp-config"] });
     expect(askCommand("gemini", "p")).toMatchObject({ json: true, env: { GEMINI_CLI_TRUST_WORKSPACE: "true" } });
     expect(() => askCommand("nope", "p")).toThrow();
   });

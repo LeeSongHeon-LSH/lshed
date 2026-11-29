@@ -33,7 +33,10 @@ export function askersOf(agent: string): string[] {
 /** 각 CLI 의 비대화형 호출. probe.sh 와 같다. gemini 는 JSON 으로 받아 response 만 본다. */
 export function askCommand(cli: string, prompt: string): { cmd: string; args: string[]; env?: Record<string, string>; json?: boolean } {
   switch (cli) {
-    case "claude": return { cmd: "claude", args: ["-p", prompt] };
+    // --tools Skill: 스킬은 Skill 도구로만 읽게 한다. 셸·검색·Read 가 있으면 스킬 목록에 없어도 `find / -name lshed-check` 로
+    // SKILL.md 를 찾아 cat 해서 답한다 — 엉뚱한 루트에 놓인 스킬로도 통과했다 (#1). --strict-mcp-config: 사용자의 MCP 서버
+    // (파일 읽기 도구를 가진 것이 있다) 도 끈다. 2026-11-10, Claude Code 2.1.322: 제자리 2/2 통과, 다른 폴더 "Unknown skill" 실패.
+    case "claude": return { cmd: "claude", args: ["-p", prompt, "--tools", "Skill", "--strict-mcp-config"] };
     case "codex": return { cmd: "codex", args: ["exec", "--skip-git-repo-check", "--ephemeral", prompt] };
     case "gemini": return { cmd: "gemini", args: ["-p", prompt, "--approval-mode", "yolo", "--output-format", "json"], env: { GEMINI_CLI_TRUST_WORKSPACE: "true" }, json: true };
     case "copilot": return { cmd: "copilot", args: ["-p", prompt, "-s", "--allow-all-tools"] };

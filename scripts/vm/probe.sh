@@ -91,7 +91,7 @@ ask() { # ask <cli> <prompt>  → answer on stdout
       copilot) $DETACH timeout 120 copilot -p "$prompt" -s --allow-all-tools ;;
       agent)  $DETACH timeout 120 agent -p "$prompt" --output-format text --trust ;;   # else Cursor prints a "Workspace Trust Required" notice and no answer
       agy)    $DETACH timeout 120 agy -p "$prompt" --output-format text --dangerously-skip-permissions ;;
-      claude) $DETACH timeout 120 claude -p "$prompt" --model haiku ;;
+      claude) $DETACH timeout 120 claude -p "$prompt" --model haiku --tools Skill --strict-mcp-config ;;   # else it can find SKILL.md with find/cat from any root (#1)
     esac
   ) 2>>"$ERR"
 }

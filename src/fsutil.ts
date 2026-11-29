@@ -106,8 +106,18 @@ export async function hashTree(root: string, ignore: Ignore = DEFAULT_IGNORE): P
 /**
  * src(파일/디렉터리) → dst 로 복사. dst가 있으면 먼저 지운다.
  * 심볼릭 링크는 실제 내용으로 복사한다(dereference). 무시 패턴은 제외한다.
+ * src 가 실제로 dst 와 같은 곳이면 아무것도 하지 않고, 한쪽이 다른 쪽 안에 있으면 지우기 전에 멈춘다.
  */
 export async function copyTree(src: string, dst: string, ignore: Ignore = DEFAULT_IGNORE): Promise<void> {
+  // dst 를 지우기 전에: src 가 링크를 따라 dst 로(또는 그 안·바깥으로) 이어지면 지우는 순간 원본이 사라진다 (#2).
+  // dst 자체가 링크면 fs.rm 은 링크만 지우므로 안전하다 — --no-link 가 링크를 복사본으로 바꾸는 경로.
+  if (!(await isLink(dst)) && (await exists(dst))) {
+    const s = await realpathish(src), d = await realpathish(dst);
+    if (normalizePath(s) === normalizePath(d)) return; // 이미 그 자리에 있다: 복사할 것이 없다
+    if (isInside(d, s) || isInside(s, d)) {
+      throw new Error(`Refusing to copy ${src} → ${dst}: one is inside the other, so replacing ${dst} would delete the source`);
+    }
+  }
   await fs.rm(dst, { recursive: true, force: true });
   await fs.mkdir(path.dirname(dst), { recursive: true });
   const srcRoot = path.resolve(src);

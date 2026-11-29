@@ -1,7 +1,7 @@
 import path from "node:path";
 import YAML, { isSeq, isMap, type Document } from "yaml";
 import { type Ctx, targetRel, ignoreOf } from "./context.js";
-import { copyTree } from "../fsutil.js";
+import { copyTree, isLinkTo } from "../fsutil.js";
 import type { Lock } from "../lock.js";
 import { mask, placeholdersIn, suspiciousStrings, writeEntryFile } from "./entries.js";
 import { PACKAGES } from "../manifest.js";
@@ -44,8 +44,13 @@ export async function ingest(ctx: Ctx, doc: Document, profile: string, items: Fo
     }
     if (f.kind === "component") {
       const dst = path.join(ctx.shed, f.cat.name, f.cat.kind === "dir" ? f.id : `${f.id}.md`);   // 창고는 카테고리 이름, 로컬 위치(cat.root)와 다를 수 있다
-      await copyTree(f.path, dst, ignoreOf(ctx));
-      ctx.log(`  + ${f.category}/${f.id}`);
+      if (await isLinkTo(f.path, dst)) {
+        // 링크 배치에서 창고에 직접 만들고 링크해 둔 부품: 내용은 이미 그 자리에 있다 (#2)
+        ctx.log(`  = ${f.category}/${f.id}  (already in the shed: the local link points there)`);
+      } else {
+        await copyTree(f.path, dst, ignoreOf(ctx));
+        ctx.log(`  + ${f.category}/${f.id}`);
+      }
     } else {
       const masked = mask(f.id, f.value, f.cat);
       await writeEntryFile(path.join(ctx.shed, f.category, `${f.id}.json`), masked);

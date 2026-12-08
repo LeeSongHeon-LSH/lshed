@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.7 — 2026-12-08
 
 - Fix: `lshed check` could pass for Codex when the skill was in the wrong folder (#1). Asked for a skill it did not list, Codex searched with its shell (`rg --files /tmp | rg lshed`), found the `SKILL.md` lshed had placed elsewhere and answered with the passphrase — once in six attempts on codex-cli 0.166.0. Codex reads skill files with its shell by design, so its tools cannot be turned off the way Claude Code's are. `check` now first reads Codex's own skill list with `codex debug prompt-input`, which needs no model call, and asks only when `lshed-check` is listed with the exact path lshed placed; otherwise it reports ✘ without asking and names the skill roots Codex does read. If that list cannot be read — the command failed or its format changed — the answer alone decides, as before, and the output says so.
 - `lshed check --agent agents` asks Antigravity (`agy`) as well, since agy 1.5 reads `~/.agents/skills` (measured on 1.5.26). An older agy that does not will show as ✘ there; `--agent agy` checks its own folder as before.

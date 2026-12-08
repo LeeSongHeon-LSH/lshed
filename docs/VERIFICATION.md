@@ -17,7 +17,7 @@ It runs in three places: on this Linux machine with a scratch `HOME`, in a conta
 |---|---|---|---|---|
 | Claude Code | 2.1.275 | ✔ | ✔ 3/3, first attempt | 2026-09-18, agent-box container |
 | Codex | 0.155.0 | ✔ (`codex mcp list`, `debug prompt-input`) | ✔ 3/3 on 2026-09-09 (0.153.4, via an OpenAI-compatible proxy); 2026-09-18 not run, stored key 401 | 2026-09-18 |
-| Antigravity CLI (agy) | 1.2.5 | ✔ (`agy mcp list`) | ✔ 3/3, first attempt | 2026-09-18, agent-box container |
+| Antigravity CLI (agy) | 1.5.26 | ✔ (`agy mcp list`) | ✔ 3/3, first attempt (16/16 in all; Google AI Pro) | 2026-12-08, this machine with a scratch `HOME` (1.2.5 the same on 2026-09-18 in the agent-box container) |
 | Gemini CLI | 0.60.0 | ✔ (`gemini mcp list`, run with `GEMINI_CLI_TRUST_WORKSPACE=true`) | ✔ 3/3, first attempt, free-tier key | 2026-09-18, container |
 | Cursor (`agent`) | 2026.09.15 | ✔ | ✔ 2/2, first attempt, free-tier key (`agent -p --trust`; without the flag Cursor prints a trust notice and no answer) | 2026-09-18, container |
 | Copilot CLI | 1.0.86 | ✔ | not run yet — needs `COPILOT_GITHUB_TOKEN` (Copilot Free is enough) | 2026-09-18, container |
@@ -32,6 +32,15 @@ Things the probe taught, which are now in the adapters or the probe itself:
 - Claude Code 2.1 creates `~/.claude/skills/synced` on its first run (skills synced from the claude.ai account); lshed skips that folder in the scan so `status` does not offer to add it.
 - A low-effort model that already has the instructions codeword in context sometimes answers the skill question with it; the probe asks the skill question under a skill-only profile first and gives every question up to three attempts.
 - Running the probe against an isolated `CLAUDE_CONFIG_DIR` found the 0.12.1 bug where `.claude.json` was written next to the directory instead of inside it.
+
+## Can `lshed check` pass from the wrong folder? (issue #1)
+
+`check` asks the agent for a passphrase that only the placed skill holds. An agent with shell or file tools could find that file somewhere else and answer anyway, so a ✔ would not prove the folder is one the agent loads skills from.
+
+- **Claude Code** (2.1.322, 2026-11-10): it did exactly that — `find / -name lshed-check`, then `cat`. Since 0.17.6 it is asked with `--tools Skill --strict-mcp-config`; with the skill in place the answer was the passphrase 2/2, with it in a stray folder "Unknown skill".
+- **Antigravity** (`agy` 1.5.26, Google AI Pro, 2026-12-08): no false pass. With the skill under a temporary folder outside every location agy knows, `lshed --agent agy --root <tmp> check` failed 6/6 (three runs, two attempts each); the answers say the skill is not in the loaded list and the workspace is empty, and agy did not search further. In place it passed on the first attempt. The event stream (`--output-format stream-json`) shows how a real pass looks: one `read_file` on the exact path of the listed `SKILL.md`, no `find_by_name`, `list_dir` or `run_command`.
+- Same run, a change in agy itself: 1.5.26 loads user skills from **`~/.gemini/config/skills`, `~/.gemini/skills` and `~/.agents/skills`**. A skill with a name no one could guess, placed only in `~/.agents/skills` or only in `~/.gemini/skills`, appeared in agy's skill list with that path. When the same name is in more than one, agy lists the `~/.gemini/config/skills` copy only. agy 1.1.26 listed the two `~/.gemini` folders but not `~/.agents/skills` (2026-09-08), so this is new. lshed still places agy's skills in `~/.gemini/config/skills`; what changes is that `--agent codex` or `--agent agents` on the same machine now reaches agy too, and a skill missing from agy's profile can still show up there through `~/.agents/skills`.
+- Codex, Gemini CLI, Copilot CLI and Cursor: not measured yet.
 
 ## A new machine, end to end (container)
 

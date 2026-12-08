@@ -682,7 +682,7 @@ probe 한 번은 (1) 임시 창고(암호어가 든 스킬, 코드워드가 든 
 
 설계에 남은 것(자세한 경위는 `docs/VERIFICATION.md`, 각 수정은 `CHANGELOG.md`):
 - Codex 는 `$CODEX_HOME/skills`(deprecated)와 `~/.agents/skills` 를 둘 다 읽는다 → `codex` 대상은 0.14.0 부터 `~/.agents/skills` 에 놓는다(스펙 `skillsHome`, 카테고리 루트 `../.agents/skills`; `--root` 를 주면 홈은 그 부모라 테스트가 진짜 홈에 쓰지 않는다). `agents` 대상과 스킬 폴더를 공유하므로 둘 중 하나만 쓰라고 README 에 적었다.
-- agy 의 전역 스킬은 `~/.gemini/config/skills` 이고 `~/.agents/skills` 는 아니다. 전역 규칙은 `~/.gemini/AGENTS.md` 와 `GEMINI.md` 를 둘 다 읽는다 → 루트 `~/.gemini/config`, 지침 `../AGENTS.md`(Gemini CLI 와 GEMINI.md 를 다투지 않도록), MCP `mcp_config.json`(serverUrl). 루트 위 부품의 백업은 `..` 을 `__` 로.
+- agy 의 전역 스킬은 `~/.gemini/config/skills` 이고 `~/.agents/skills` 는 아니다(1.1.26 기준). 1.5.26 은 `~/.gemini/skills`·`~/.agents/skills` 도 읽고, 이름이 겹치면 `~/.gemini/config/skills` 것만 목록에 올린다(2026-12-08 실측, `docs/VERIFICATION.md`). 배치 위치는 그대로 두었다. 전역 규칙은 `~/.gemini/AGENTS.md` 와 `GEMINI.md` 를 둘 다 읽는다 → 루트 `~/.gemini/config`, 지침 `../AGENTS.md`(Gemini CLI 와 GEMINI.md 를 다투지 않도록), MCP `mcp_config.json`(serverUrl). 루트 위 부품의 백업은 `..` 을 `__` 로.
 - 격리된 `CLAUDE_CONFIG_DIR` 에서 `.claude.json` 이 디렉터리 밖에 쓰이던 버그(0.12.1), Claude Code 2.1 이 스스로 만드는 `~/.claude/skills/synced` 를 스캔에서 제외(0.17.5), Cursor 의 `agent -p` 는 `--trust` 가 필요(0.17.5, `check` 도).
 - 저추론 모델은 문맥에 있는 지침 코드워드를 스킬 질문에 답하기도 한다 → 스킬 질문은 스킬만 있는 프로필에서, 질문마다 최대 3회(120초). 도구 호출은 `setsid` 로 터미널에서 떼고 stdin 을 닫는다. 가짜 MCP 서버는 닫힌 로컬 포트(127.0.0.1:9)를 가리킨다.
 - Codex 의 읽기 전용 샌드박스는 user namespace 를 못 만드는 호스트에서 스킬 파일을 못 연다 → probe 는 일회용 기기 전제로 `--sandbox danger-full-access`.

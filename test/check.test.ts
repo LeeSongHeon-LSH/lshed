@@ -2,11 +2,21 @@ import { describe, it, expect } from "vitest";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { check, formatCheck, askCommand, askersOf, installed, skillsDirOf, ask, CHECK_PROMPT, type Answer } from "../src/core/check.js";
+import { check, formatCheck, askCommand, askersOf, installed, skillsDirOf, ask, listCommand, parseCodexSkills, CHECK_PROMPT, type Answer } from "../src/core/check.js";
 import { createAdapter } from "../src/adapters/registry.js";
 
 const tmpHome = () => fs.mkdtemp(path.join(os.tmpdir(), "lshed-check-t-"));
 const answer = (out: string, extra: Partial<Answer> = {}): Answer => ({ out, err: "", code: 0, timedOut: false, ...extra });
+/** `codex debug prompt-input` 의 모양 (0.166.0): JSON 배열 안 한 문자열에 루트 별칭과 스킬 목록 */
+const codexPrompt = (roots: string[], skills: [name: string, file: string][]): string => JSON.stringify([
+  { type: "message", role: "developer", content: [{ type: "input_text", text: "You are Codex." }] },
+  { type: "message", role: "developer", content: [{ type: "input_text", text: [
+    "<skills_instructions>", "## Skills", "### Skill roots", ...roots.map((r, i) => `- \`r${i}\` = \`${r}\``),
+    "### Available skills", ...skills.map(([n, f]) => `- ${n}: does things: really (see docs). (file: ${f})`), "</skills_instructions>",
+  ].join("\n") }] },
+]);
+/** codex 가 lshed 가 놓은 그 자리의 lshed-check 를 목록에 올린다 */
+const listsPlaced = (skillsDir: string) => async () => answer(codexPrompt([skillsDir, "/x/.codex/skills/.system"], [["imagegen", "r1/imagegen/SKILL.md"], ["lshed-check", "r0/lshed-check/SKILL.md"]]));
 
 describe("check", () => {
   it("places a skill with the passphrase, asks the agent's CLI with a fixed prompt from an empty cwd, and removes the skill", async () => {
@@ -16,6 +26,7 @@ describe("check", () => {
     const r = await check(adapter, {
       passphrase: "check-abc",
       installed: async () => true,
+      list: listsPlaced(path.join(home, ".agents/skills")),
       ask: async (cli, prompt, o) => {
         const skill = await fs.readFile(path.join(home, ".agents/skills/lshed-check/SKILL.md"), "utf8");
         seen.push({ cli, prompt, skill, cwdEmpty: (await fs.readdir(o.cwd)).length === 0 });
@@ -28,7 +39,7 @@ describe("check", () => {
     expect(seen[0].skill).toContain("name: lshed-check");
     expect(seen[0].skill).toContain("check-abc");
     expect(seen[0].cwdEmpty).toBe(true);
-    expect(r.results).toEqual([{ cli: "codex", status: "read", attempts: [expect.objectContaining({ out: expect.stringContaining("check-abc") })] }]);
+    expect(r.results).toEqual([{ cli: "codex", status: "read", attempts: [expect.objectContaining({ out: expect.stringContaining("check-abc") })], listing: { listed: true, roots: [path.join(home, ".agents/skills"), "/x/.codex/skills/.system"] } }]);
     expect(r.skillsDir).toBe(path.join(home, ".agents", "skills"));
     await expect(fs.access(path.join(home, ".agents/skills/lshed-check"))).rejects.toThrow();
   });
@@ -58,13 +69,82 @@ describe("check", () => {
     const home = await tmpHome();
     const adapter = createAdapter("agents", path.join(home, ".agents"), home);
     const asked: string[] = [];
-    const r = await check(adapter, { attempts: 1, passphrase: "check-1", installed: async (cli) => cli === "codex" || cli === "agent", ask: async (cli) => { asked.push(cli); return answer(cli === "codex" ? "check-1" : "dunno"); } });
+    const r = await check(adapter, { attempts: 1, passphrase: "check-1", installed: async (cli) => cli === "codex" || cli === "agent", list: listsPlaced(path.join(home, ".agents/skills")), ask: async (cli) => { asked.push(cli); return answer(cli === "codex" ? "check-1" : "dunno"); } });
     expect(asked).toEqual(["codex", "agent"]);
     expect(r.results.map((c) => `${c.cli}:${c.status}`)).toEqual(["codex:read", "gemini:not-installed", "copilot:not-installed", "agent:not-read", "agy:not-installed"]);
+  });
+
+  // #1: Codex found a SKILL.md lshed had put in the wrong root with `rg --files /tmp` and answered. The model-free list decides first.
+  it("codex: not in its skill list → not asked at all, and the roots it does read are kept for the report", async () => {
+    const home = await tmpHome();
+    const adapter = createAdapter("codex", path.join(home, ".codex"), home);
+    let asked = 0, listedFrom = "";
+    const r = await check(adapter, {
+      passphrase: "check-q", installed: async () => true,
+      list: async (c, o) => { listedFrom = `${c.cmd} ${c.args.join(" ")} @${o.cwd === home ? "home" : "tmp"}`; return answer(codexPrompt(["/real/.agents/skills"], [["other", "r0/other/SKILL.md"]])); },
+      ask: async () => { asked++; return answer("check-q"); },
+    });
+    expect(asked).toBe(0);
+    expect(listedFrom).toBe("codex debug prompt-input @tmp");
+    expect(r.results[0]).toMatchObject({ cli: "codex", status: "not-read", attempts: [], listing: { listed: false, roots: ["/real/.agents/skills"] } });
+    await expect(fs.access(path.join(home, ".agents/skills/lshed-check"))).rejects.toThrow();
+  });
+
+  it("codex: the same name from another folder does not count", async () => {
+    const home = await tmpHome();
+    const adapter = createAdapter("codex", path.join(home, ".codex"), home);
+    let asked = 0;
+    const r = await check(adapter, { installed: async () => true, list: async () => answer(codexPrompt(["/elsewhere/skills"], [["lshed-check", "r0/lshed-check/SKILL.md"]])), ask: async () => { asked++; return answer("x"); } });
+    expect(asked).toBe(0);
+    expect(r.results[0].listing).toEqual({ listed: false, roots: ["/elsewhere/skills"] });
+  });
+
+  it("codex: a list it cannot read (failed, or a format it does not know) falls back to the answer and says so", async () => {
+    for (const bad of [answer("", { code: 2, err: "unknown subcommand" }), answer("not json"), answer(JSON.stringify([{ text: "no skills section" }]))]) {
+      const home = await tmpHome();
+      const adapter = createAdapter("codex", path.join(home, ".codex"), home);
+      const r = await check(adapter, { attempts: 1, passphrase: "check-f", installed: async () => true, list: async () => bad, ask: async () => answer("check-f") });
+      expect(r.results[0]).toMatchObject({ status: "read", listing: { listed: null, roots: [] } });
+      expect(formatCheck(r)).toContain("could not read codex's skill list ('codex debug prompt-input'), so only its answer was checked");
+    }
+  });
+
+  it("only codex has a list command; the others are asked straight away", async () => {
+    expect(listCommand("codex")).toEqual({ cmd: "codex", args: ["debug", "prompt-input"] });
+    for (const cli of ["claude", "gemini", "copilot", "agent", "agy"]) expect(listCommand(cli)).toBeNull();
+    const home = await tmpHome();
+    const adapter = createAdapter("agy", path.join(home, ".gemini/config"), home);
+    const r = await check(adapter, { attempts: 1, passphrase: "check-a", installed: async () => true, list: async () => { throw new Error("must not list"); }, ask: async () => answer("check-a") });
+    expect(r.results[0]).toEqual({ cli: "agy", status: "read", attempts: [expect.anything()] });
+  });
+});
+
+describe("parseCodexSkills", () => {
+  it("expands root aliases, keeps absolute paths, and reads names and files past colons and parentheses in descriptions", () => {
+    const l = parseCodexSkills(codexPrompt(["/h/.agents/skills", "/h/.codex/skills/.system"], [["a", "r0/a/SKILL.md"], ["b", "r1/b/SKILL.md"], ["c", "/abs/c/SKILL.md"]]));
+    expect(l).toEqual({ roots: ["/h/.agents/skills", "/h/.codex/skills/.system"], skills: [
+      { name: "a", file: path.join("/h/.agents/skills", "a", "SKILL.md") },
+      { name: "b", file: path.join("/h/.codex/skills/.system", "b", "SKILL.md") },
+      { name: "c", file: "/abs/c/SKILL.md" },
+    ] });
+  });
+  it("null when there is no JSON or no skills section", () => {
+    expect(parseCodexSkills("")).toBeNull();
+    expect(parseCodexSkills("{")).toBeNull();
+    expect(parseCodexSkills(JSON.stringify([{ text: "hello" }]))).toBeNull();
   });
 });
 
 describe("formatCheck", () => {
+  it("a CLI that does not list the skill: one ✘ line naming the list command and the roots it reads, no attempts", () => {
+    const out = formatCheck({ agent: "codex", skillsDir: "/home/me/.agents/skills", passphrase: "p", leftovers: [], results: [
+      { cli: "codex", status: "not-read", attempts: [], listing: { listed: false, roots: ["/home/me/.agents/skills", "/home/me/.codex/skills/.system"] } },
+    ] }, (s) => s.replace("/home/me", "~"));
+    expect(out.split("\n").slice(1)).toEqual([
+      "  ✘ codex does not list the skill, so it was not asked  ('codex debug prompt-input'; its skill roots: ~/.agents/skills, ~/.codex/skills/.system)",
+      "    If lshed placed the file where codex should read it, this is worth reporting: lshed report",
+    ]);
+  });
   it("one line per CLI; failures show each attempt, the end of stderr, and point at report", () => {
     const out = formatCheck({
       agent: "agents", skillsDir: "/home/me/.agents/skills", passphrase: "check-1", leftovers: [],

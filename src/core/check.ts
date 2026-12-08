@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AgentAdapter } from "../adapters/types.js";
 import { invocation } from "../shell.js";
+import { normalizePath, realpathish } from "../fsutil.js";
 
 /**
  * 조용한 실패를 소리 나게 하는 검사. lshed 가 성공했다고 해도 에이전트가 그 파일을 읽는지는 다른 문제다 —
@@ -31,8 +32,11 @@ export function askersOf(agent: string): string[] {
   }
 }
 
+/** 자식 프로세스 하나의 호출. json 이면 stdout 을 JSON 으로 읽어 response 만 답으로 본다 (gemini). */
+export interface Invocation { cmd: string; args: string[]; env?: Record<string, string>; json?: boolean }
+
 /** 각 CLI 의 비대화형 호출. probe.sh 와 같다. gemini 는 JSON 으로 받아 response 만 본다. */
-export function askCommand(cli: string, prompt: string): { cmd: string; args: string[]; env?: Record<string, string>; json?: boolean } {
+export function askCommand(cli: string, prompt: string): Invocation {
   switch (cli) {
     // --tools Skill: 스킬은 Skill 도구로만 읽게 한다. 셸·검색·Read 가 있으면 스킬 목록에 없어도 `find / -name lshed-check` 로
     // SKILL.md 를 찾아 cat 해서 답한다 — 엉뚱한 루트에 놓인 스킬로도 통과했다 (#1). --strict-mcp-config: 사용자의 MCP 서버
@@ -88,7 +92,11 @@ function killTree(p: ReturnType<typeof spawn>): void {
  * skills/lshed-check 가 남아 그다음 실행까지 "already exists" 로 막았다.
  */
 export function ask(cli: string, prompt: string, opts: { cwd: string; timeoutMs: number; graceMs?: number }): Promise<Answer> {
-  const c = askCommand(cli, prompt);
+  return runOnce(askCommand(cli, prompt), opts);
+}
+
+/** ask 의 몸체. 모델을 부르지 않는 목록 명령(listCommand)도 같은 길로 돌린다. */
+export function runOnce(c: Invocation, opts: { cwd: string; timeoutMs: number; graceMs?: number }): Promise<Answer> {
   const graceMs = opts.graceMs ?? PIPE_GRACE_MS;
   return new Promise((resolve) => {
     let out = "", err = "", timedOut = false, settled = false, exited = false;
@@ -125,9 +133,64 @@ export function ask(cli: string, prompt: string, opts: { cwd: string; timeoutMs:
   });
 }
 
+/**
+ * 모델 없이 그 CLI 의 스킬 목록을 보는 명령. 암호어만 보면 셸·파일 도구로 엉뚱한 곳의 SKILL.md 를 찾아 읽어도
+ * 통과한다 (#1). Codex 는 실제로 그랬다 — 목록에 없자 `rg --files /tmp | rg lshed` 로 찾아 sed 로 읽었다
+ * (2026-12-08, codex-cli 0.166.0, 6번 중 1번). Codex 는 스킬 본문을 원래 셸로 열기 때문에 Claude 처럼 도구를 끌 수 없고,
+ * 대신 `codex debug prompt-input` 이 모델이 받을 스킬 목록(이름과 SKILL.md 경로)을 그대로 보여 준다.
+ */
+export function listCommand(cli: string): Invocation | null {
+  return cli === "codex" ? { cmd: "codex", args: ["debug", "prompt-input"] } : null;
+}
+
+export interface SkillListing { roots: string[]; skills: { name: string; file: string }[] }
+
+/**
+ * `codex debug prompt-input` 의 JSON 에서 스킬 목록을 꺼낸다. 형식(0.166.0):
+ *   ### Skill roots / - `r0` = `/home/me/.agents/skills` / ### Available skills / - name: description (file: r0/name/SKILL.md)
+ * 별칭 없이 절대 경로를 적는 판도 받는다. 목록 절을 못 찾으면 null — 형식이 바뀐 것이지 스킬이 없는 것이 아니다
+ * (Codex 는 시스템 스킬을 늘 싣는다).
+ */
+export function parseCodexSkills(out: string): SkillListing | null {
+  let data: unknown;
+  try { data = JSON.parse(out); } catch { return null; }
+  const found: string[] = [];
+  const walk = (v: unknown): void => {
+    if (typeof v === "string") { if (v.includes("<skills_instructions>")) found.push(v); }
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") Object.values(v).forEach(walk);
+  };
+  walk(data);
+  const t = found[0];
+  if (!t) return null;
+  const alias = new Map<string, string>();
+  for (const m of t.matchAll(/^- `([^`]+)` = `([^`]+)`[ \t]*$/gm)) alias.set(m[1], m[2]);
+  const skills: SkillListing["skills"] = [];
+  for (const m of t.matchAll(/^- ([^:\n]+): .*\(file: ([^)\n]+)\)[ \t]*$/gm)) {
+    let file = m[2].trim();
+    const cut = file.indexOf("/"), head = cut < 0 ? file : file.slice(0, cut);
+    const root = alias.get(head);
+    if (root !== undefined) file = path.join(root, ...file.slice(cut + 1).split("/"));
+    skills.push({ name: m[1].trim(), file });
+  }
+  return { roots: [...alias.values()], skills };
+}
+
+/** 목록에 그 이름이 lshed 가 놓은 바로 그 파일로 올라 있는가. 다른 곳의 같은 이름은 치지 않는다. */
+async function listsFile(l: SkillListing, name: string, file: string): Promise<boolean> {
+  const want = normalizePath(await realpathish(file));
+  for (const s of l.skills) if (s.name === name && normalizePath(await realpathish(s.file)) === want) return true;
+  return false;
+}
+
 export interface CliResult {
   cli: string;
   status: "read" | "not-read" | "not-installed";
+  /**
+   * listCommand 가 있는 CLI 만. listed=false 면 묻지 않았다 (attempts 가 비어 있다). listed=null 은 목록을 못 읽어
+   * 답만으로 판정했다는 뜻이다.
+   */
+  listing?: { listed: boolean | null; roots: string[] };
   attempts: Answer[];
 }
 export interface CheckResult {
@@ -147,6 +210,7 @@ export interface CheckOpts {
   timeoutMs?: number;
   /** 테스트용 주입 */
   ask?: typeof ask;
+  list?: (c: Invocation, o: { cwd: string; timeoutMs: number }) => Promise<Answer>;
   installed?: (cli: string) => Promise<boolean>;
   passphrase?: string;
 }
@@ -183,7 +247,7 @@ async function sweepOldWorkDirs(now = Date.now()): Promise<void> {
 
 export async function check(adapter: AgentAdapter, opts: CheckOpts = {}): Promise<CheckResult> {
   const attempts = opts.attempts ?? 2, timeoutMs = opts.timeoutMs ?? 120_000;
-  const doAsk = opts.ask ?? ask, isInstalled = opts.installed ?? installed;
+  const doAsk = opts.ask ?? ask, doList = opts.list ?? runOnce, isInstalled = opts.installed ?? installed;
   const passphrase = opts.passphrase ?? `check-${randomBytes(5).toString("hex")}`;
   const skillsDir = skillsDirOf(adapter);
   const dir = path.join(skillsDir, SKILL_ID);
@@ -201,6 +265,15 @@ export async function check(adapter: AgentAdapter, opts: CheckOpts = {}): Promis
     const results: CliResult[] = [];
     for (const cli of askersOf(adapter.name)) {
       if (!(await isInstalled(cli))) { results.push({ cli, status: "not-installed", attempts: [] }); continue; }
+      // 목록부터 (모델 없이). 목록에 없으면 묻지 않는다 — 물으면 찾아 읽을 수 있다 (#1)
+      const lc = listCommand(cli);
+      let listing: CliResult["listing"];
+      if (lc) {
+        const a = await doList(lc, { cwd, timeoutMs: Math.min(timeoutMs, 60_000) });
+        const l = a.code === 0 ? parseCodexSkills(a.out) : null;
+        listing = l ? { listed: await listsFile(l, SKILL_ID, path.join(dir, "SKILL.md")), roots: l.roots } : { listed: null, roots: [] };
+        if (listing.listed === false) { results.push({ cli, status: "not-read", attempts: [], listing }); continue; }
+      }
       const tries: Answer[] = [];
       let read = false;
       for (let i = 0; i < attempts && !read; i++) {
@@ -208,7 +281,7 @@ export async function check(adapter: AgentAdapter, opts: CheckOpts = {}): Promis
         tries.push(a);
         read = a.out.includes(passphrase);
       }
-      results.push({ cli, status: read ? "read" : "not-read", attempts: tries });
+      results.push({ cli, status: read ? "read" : "not-read", attempts: tries, ...(listing ? { listing } : {}) });
     }
     return { agent: adapter.name, skillsDir, passphrase, results, leftovers };
   } finally {
@@ -235,8 +308,17 @@ export function formatCheck(r: CheckResult, homeAs = (s: string) => s): string {
   const lines = [`check      ${r.agent}: skill placed in ${homeAs(r.skillsDir)}, asked for its passphrase, removed`];
   for (const c of r.results) {
     if (c.status === "not-installed") { lines.push(`  · ${c.cli}: not installed here, nothing to ask`); continue; }
-    if (c.status === "read") { lines.push(`  ✔ ${c.cli} read the skill  (attempt ${c.attempts.length})`); continue; }
-    lines.push(`  ✘ ${c.cli} did not answer with the passphrase in ${c.attempts.length} ${c.attempts.length === 1 ? "attempt" : "attempts"}`);
+    const lister = c.listing && listCommand(c.cli) ? `'${[listCommand(c.cli)!.cmd, ...listCommand(c.cli)!.args].join(" ")}'` : "";
+    // 목록을 못 읽었으면 그렇게 말한다 — 이때의 ✔ 는 "어떻게든 암호어를 구했다" 까지만 증명한다 (#1)
+    const unlisted = c.listing?.listed === null ? [`      could not read ${c.cli}'s skill list (${lister}), so only its answer was checked`] : [];
+    if (c.status === "read") { lines.push(`  ✔ ${c.cli} read the skill  (attempt ${c.attempts.length})`, ...unlisted); continue; }
+    if (c.listing?.listed === false) {
+      const roots = c.listing.roots.length ? `its skill roots: ${c.listing.roots.map(homeAs).join(", ")}` : "no skill roots found";
+      lines.push(`  ✘ ${c.cli} does not list the skill, so it was not asked  (${lister}; ${roots})`);
+      lines.push(`    If lshed placed the file where ${c.cli} should read it, this is worth reporting: lshed report`);
+      continue;
+    }
+    lines.push(`  ✘ ${c.cli} did not answer with the passphrase in ${c.attempts.length} ${c.attempts.length === 1 ? "attempt" : "attempts"}`, ...unlisted);
     c.attempts.forEach((a, i) => {
       lines.push(`      attempt ${i + 1}: ${a.timedOut ? "(timed out) " : a.code ? `(exit ${a.code}) ` : ""}${excerpt(a.out) || "(no output)"}`);
       if (a.err.trim()) lines.push(`        stderr: ${tail(a.err)}`);

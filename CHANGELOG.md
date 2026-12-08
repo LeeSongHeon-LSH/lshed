@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `lshed check --agent agents` asks Antigravity (`agy`) as well, since agy 1.5 reads `~/.agents/skills` (measured on 1.5.26). An older agy that does not will show as ✘ there; `--agent agy` checks its own folder as before.
+- Docs: `docs/VERIFICATION.md` records whether `lshed check` can pass from the wrong folder (#1). Antigravity (`agy` 1.5.26) cannot: with the skill outside every folder it knows, the check failed 6/6, and a real pass is a single `read_file` on the listed path. The same run found that agy 1.5.26 also loads skills from `~/.gemini/skills` and `~/.agents/skills` (1.1.26 did not read the latter), preferring `~/.gemini/config/skills` when a name is in more than one; `overview.md` and the probe runbook now say so. Codex, Gemini CLI, Copilot CLI and Cursor are still unmeasured. The agy probe was re-run on 1.5.26 (last run 1.2.5): 16/16, every question on the first attempt.
+
 ## 0.17.6 — 2026-11-29
 
 - `add` no longer deletes a part that the agent root already links into the shed (#2). With link placement, a skill written directly in the shed and linked from `~/.claude/skills/` was reported as added, while the copy step removed the shed folder first and then had nothing left to copy, leaving a dangling link and no backup. `add` now records such a part without copying (`= skills/bar  (already in the shed: the local link points there)`), and `copyTree` itself refuses to remove a destination that the source resolves to or overlaps: the same place is a no-op, one inside the other is an error. A destination that is itself a link is still replaced as before, which is what `restore --no-link` relies on. `save` was not affected, since it compares hashes first and a link to the same folder always matches.

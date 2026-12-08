@@ -172,7 +172,7 @@ r = run(B, ["check"], { PATH: "", Path: "" });
 check("check(CLI 없음): 어느 CLI 를 찾았는지 말하고 exit 1", r.code === 1 && r.out.includes("· claude: not installed here") && r.out.includes("no CLI to ask for claude-code"));
 check("check: 임시 스킬이 남지 않음", !(await there(path.join(B, "skills/lshed-check"))));
 r = run(B, ["--agent", "agents", "check"], { PATH: "", Path: "" });
-check("check(agents, CLI 없음): 네 CLI 모두 없음으로", r.code === 1 && ["codex", "gemini", "copilot", "agent"].every((c) => r.out.includes(`· ${c}: not installed here`)));
+check("check(agents, CLI 없음): 다섯 CLI 모두 없음으로", r.code === 1 && ["codex", "gemini", "copilot", "agent", "agy"].every((c) => r.out.includes(`· ${c}: not installed here`)));
 
 // sync (원격 없음): 커밋만
 spawnSync("git", ["init", "-q"], { cwd: shed });

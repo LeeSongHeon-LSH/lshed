@@ -68,7 +68,8 @@ askers_of() {
   case $1 in
     codex) echo codex ;; gemini) echo gemini ;; copilot) echo copilot ;; cursor) echo agent ;; agy) echo agy ;;
     claude-code) echo claude ;;
-    agents) for b in codex gemini copilot agent; do command -v "$b" >/dev/null && echo "$b"; done ;;
+    agents) for b in codex gemini copilot agent agy; do   # agy reads ~/.agents/skills from 1.5 on
+      command -v "$b" >/dev/null && echo "$b"; done ;;
   esac
 }
 

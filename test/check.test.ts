@@ -60,7 +60,7 @@ describe("check", () => {
     const asked: string[] = [];
     const r = await check(adapter, { attempts: 1, passphrase: "check-1", installed: async (cli) => cli === "codex" || cli === "agent", ask: async (cli) => { asked.push(cli); return answer(cli === "codex" ? "check-1" : "dunno"); } });
     expect(asked).toEqual(["codex", "agent"]);
-    expect(r.results.map((c) => `${c.cli}:${c.status}`)).toEqual(["codex:read", "gemini:not-installed", "copilot:not-installed", "agent:not-read"]);
+    expect(r.results.map((c) => `${c.cli}:${c.status}`)).toEqual(["codex:read", "gemini:not-installed", "copilot:not-installed", "agent:not-read", "agy:not-installed"]);
   });
 });
 
@@ -149,7 +149,7 @@ describe("지난 검사가 남긴 임시 폴더", () => {
 describe("plumbing", () => {
   it("askers and commands mirror scripts/vm/probe.sh", () => {
     expect(askersOf("cursor")).toEqual(["agent"]);
-    expect(askersOf("agents")).toEqual(["codex", "gemini", "copilot", "agent"]);
+    expect(askersOf("agents")).toEqual(["codex", "gemini", "copilot", "agent", "agy"]);
     expect(askCommand("codex", "p")).toEqual({ cmd: "codex", args: ["exec", "--skip-git-repo-check", "--ephemeral", "p"] });
     // only the Skill tool and no MCP servers: a shell or file tool can find SKILL.md outside the agent's root (#1)
     expect(askCommand("claude", "p")).toEqual({ cmd: "claude", args: ["-p", "p", "--tools", "Skill", "--strict-mcp-config"] });

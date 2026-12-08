@@ -25,7 +25,8 @@ export function askersOf(agent: string): string[] {
     case "copilot": return ["copilot"];
     case "cursor": return ["agent"];
     case "agy": return ["agy"];
-    case "agents": return ["codex", "gemini", "copilot", "agent"];
+    // agy 는 1.5 부터 ~/.agents/skills 도 읽는다 (1.1.26 은 아니었다; 2026-12-08 1.5.26 실측, docs/VERIFICATION.md)
+    case "agents": return ["codex", "gemini", "copilot", "agent", "agy"];
     default: return [];
   }
 }
